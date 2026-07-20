@@ -294,11 +294,15 @@ func (s *ContributorGroupService) SubmitResource(ctx context.Context, ownerID, g
 	if err := s.requireActiveMember(ctx, group.GroupID, ownerID); err != nil {
 		return nil, err
 	}
+	normalized, err := normalizeContributorResourceRequest(req)
+	if err != nil {
+		return nil, err
+	}
 	status := ContributorResourceStatusPending
 	if group.ReviewStatus == ContributorGroupStatusApproved && group.ReviewMode == ContributorReviewModeTrustedAfterApproval {
 		status = ContributorResourceStatusApproved
 	}
-	return s.repo.CreateResource(ctx, group.GroupID, ownerID, req, status)
+	return s.repo.CreateResource(ctx, group.GroupID, ownerID, normalized, status)
 }
 
 func (s *ContributorGroupService) ReviewResource(ctx context.Context, adminID, resourceID int64, decision ReviewDecision) error {
@@ -359,6 +363,10 @@ func (s *ContributorGroupService) UpdateResource(ctx context.Context, ownerID, r
 	if err := s.requireActiveMember(ctx, resource.GroupID, ownerID); err != nil {
 		return nil, err
 	}
+	normalized, err := normalizeContributorResourceRequest(req)
+	if err != nil {
+		return nil, err
+	}
 	group, err := s.repo.GetGroupByStorageID(ctx, resource.GroupID)
 	if err != nil || group == nil {
 		return nil, ErrContributorGroupNotFound
@@ -367,7 +375,30 @@ func (s *ContributorGroupService) UpdateResource(ctx context.Context, ownerID, r
 	if group.ReviewStatus == ContributorGroupStatusApproved && group.ReviewMode == ContributorReviewModeTrustedAfterApproval {
 		status = ContributorResourceStatusApproved
 	}
-	return s.repo.UpdateResource(ctx, resourceID, ownerID, req, status)
+	return s.repo.UpdateResource(ctx, resourceID, ownerID, normalized, status)
+}
+
+func normalizeContributorResourceRequest(req SubmitContributorResourceRequest) (SubmitContributorResourceRequest, error) {
+	req.Name = strings.TrimSpace(req.Name)
+	req.Platform = strings.ToLower(strings.TrimSpace(req.Platform))
+	req.Type = strings.ToLower(strings.TrimSpace(req.Type))
+	if req.Name == "" || req.Platform == "" {
+		return SubmitContributorResourceRequest{}, ErrContributorInvalidState
+	}
+	switch req.Type {
+	case "api_key", "api-key", AccountTypeUpstream:
+		req.Type = AccountTypeAPIKey
+	case AccountTypeAPIKey, AccountTypeOAuth, AccountTypeSetupToken, AccountTypeBedrock, AccountTypeServiceAccount:
+	default:
+		return SubmitContributorResourceRequest{}, fmt.Errorf("unsupported contributor resource type %q: %w", req.Type, ErrContributorInvalidState)
+	}
+	if req.Credentials == nil {
+		req.Credentials = map[string]any{}
+	}
+	if req.Extra == nil {
+		req.Extra = map[string]any{}
+	}
+	return req, nil
 }
 
 func (s *ContributorGroupService) ShowResourceSecret(ctx context.Context, actorID, resourceID int64, isAdmin bool, clientIP string) (*Account, error) {

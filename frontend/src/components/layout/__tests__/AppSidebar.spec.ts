@@ -53,3 +53,14 @@ describe('AppSidebar header styles', () => {
     expect(sidebarBrandBlockMatch?.[0]).not.toContain('overflow: hidden;')
   })
 })
+
+describe('AppSidebar contributor navigation', () => {
+  it('keeps contributor groups visible in simple mode', () => {
+    const contributorItem = componentSource
+      .split('\n')
+      .find((line) => line.includes("path: '/contributor-groups'"))
+
+    expect(contributorItem).toBeDefined()
+    expect(contributorItem).not.toContain('hideInSimpleMode')
+  })
+})

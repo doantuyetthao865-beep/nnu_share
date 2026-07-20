@@ -92,7 +92,7 @@ func (r *contributorGroupRepository) ListGroups(ctx context.Context, status stri
 		       proposed_rate_multiplier, approved_rate_multiplier, rebate_rate_percent,
 		       approved_at, approved_by, rejection_reason, created_at, updated_at
 		FROM contributor_groups
-		WHERE ($1 = '' OR review_status = $1)
+		WHERE ($1::text = '' OR review_status = $1::text)
 		ORDER BY created_at DESC, id DESC
 	`, status)
 	if err != nil {
@@ -138,8 +138,8 @@ func (r *contributorGroupRepository) ListGroupsForUser(ctx context.Context, user
 func (r *contributorGroupRepository) UpdateGroupReview(ctx context.Context, id int64, status, mode string, approvedBy *int64, reason string) error {
 	result, err := r.db.ExecContext(ctx, `
 		UPDATE contributor_groups
-		SET review_status = $1, review_mode = $2, approved_by = $3,
-		    approved_at = CASE WHEN $1 = 'approved' THEN NOW() ELSE approved_at END,
+		SET review_status = $1::text, review_mode = $2, approved_by = $3,
+		    approved_at = CASE WHEN $1::text = 'approved' THEN NOW() ELSE approved_at END,
 		    rejection_reason = $4, updated_at = NOW()
 		WHERE id = $5
 	`, status, mode, approvedBy, reason, id)
@@ -150,8 +150,8 @@ func (r *contributorGroupRepository) UpdateGroupReview(ctx context.Context, id i
 		return service.ErrContributorGroupNotFound
 	}
 	_, err = r.db.ExecContext(ctx, `
-		UPDATE groups g SET status = CASE WHEN $1 = 'approved' THEN 'active' ELSE 'inactive' END,
-		    rate_multiplier = CASE WHEN $1 = 'approved' THEN cg.approved_rate_multiplier ELSE g.rate_multiplier END,
+		UPDATE groups g SET status = CASE WHEN $1::text = 'approved' THEN 'active' ELSE 'inactive' END,
+		    rate_multiplier = CASE WHEN $1::text = 'approved' THEN cg.approved_rate_multiplier ELSE g.rate_multiplier END,
 		    updated_at = NOW()
 		FROM contributor_groups cg WHERE cg.id = $2 AND g.id = cg.group_id
 	`, status, id)
@@ -161,7 +161,7 @@ func (r *contributorGroupRepository) UpdateGroupReview(ctx context.Context, id i
 func (r *contributorGroupRepository) UpdateGroupReviewStatus(ctx context.Context, id int64, status string) error {
 	result, err := r.db.ExecContext(ctx, `
 		UPDATE contributor_groups
-		SET review_status = $1, rejection_reason = CASE WHEN $1 = 'pending' THEN '' ELSE rejection_reason END, updated_at = NOW()
+		SET review_status = $1::text, rejection_reason = CASE WHEN $1::text = 'pending' THEN '' ELSE rejection_reason END, updated_at = NOW()
 		WHERE id = $2
 	`, status, id)
 	if err != nil {
@@ -171,7 +171,7 @@ func (r *contributorGroupRepository) UpdateGroupReviewStatus(ctx context.Context
 		return service.ErrContributorGroupNotFound
 	}
 	_, err = r.db.ExecContext(ctx, `
-		UPDATE groups g SET status = CASE WHEN $1 = 'approved' THEN 'active' ELSE 'inactive' END, updated_at = NOW()
+		UPDATE groups g SET status = CASE WHEN $1::text = 'approved' THEN 'active' ELSE 'inactive' END, updated_at = NOW()
 		FROM contributor_groups cg WHERE cg.id = $2 AND g.id = cg.group_id
 	`, status, id)
 	if err != nil {
@@ -227,8 +227,8 @@ func (r *contributorGroupRepository) UpsertMemberInvite(ctx context.Context, mem
 func (r *contributorGroupRepository) SetMemberStatus(ctx context.Context, groupID, userID int64, status string) error {
 	result, err := r.db.ExecContext(ctx, `
 		UPDATE contributor_group_members
-		SET status = $1, joined_at = CASE WHEN $1 = 'active' THEN NOW() ELSE joined_at END,
-		    removed_at = CASE WHEN $1 = 'removed' THEN NOW() ELSE NULL END, updated_at = NOW()
+		SET status = $1::text, joined_at = CASE WHEN $1::text = 'active' THEN NOW() ELSE joined_at END,
+		    removed_at = CASE WHEN $1::text = 'removed' THEN NOW() ELSE NULL END, updated_at = NOW()
 		WHERE group_id = $2 AND user_id = $3
 	`, status, groupID, userID)
 	if err != nil {

@@ -3,20 +3,20 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import ContributorGroupsView from '../ContributorGroupsView.vue'
 
-const { list, detail, revenue, showError } = vi.hoisted(() => ({
-  list: vi.fn(), detail: vi.fn(), revenue: vi.fn(), showError: vi.fn(),
+const { list, detail, revenue, createResource, showError, showSuccess } = vi.hoisted(() => ({
+  list: vi.fn(), detail: vi.fn(), revenue: vi.fn(), createResource: vi.fn(), showError: vi.fn(), showSuccess: vi.fn(),
 }))
 
 vi.mock('@/api/contributorGroups', () => ({
   default: {
     list, detail, revenue,
-    create: vi.fn(), submit: vi.fn(), invite: vi.fn(), createResource: vi.fn(),
+    create: vi.fn(), submit: vi.fn(), invite: vi.fn(), createResource,
     showSecret: vi.fn(), disableResource: vi.fn(),
   },
   adminContributorGroupsAPI: {},
 }))
 vi.mock('@/stores', () => ({
-  useAppStore: () => ({ showError, showSuccess: vi.fn() }),
+  useAppStore: () => ({ showError, showSuccess }),
   useAuthStore: () => ({ user: { id: 11 } }),
 }))
 vi.mock('vue-i18n', async () => {
@@ -26,6 +26,10 @@ vi.mock('vue-i18n', async () => {
 
 describe('ContributorGroupsView', () => {
   beforeEach(() => {
+	createResource.mockReset()
+	createResource.mockResolvedValue({ id: 31 })
+	showError.mockReset()
+	showSuccess.mockReset()
     list.mockResolvedValue([{ id: 7, group_id: 70, creator_user_id: 11, review_mode: 'trusted_after_approval', review_status: 'approved', rebate_rate_percent: 90 }])
     detail.mockResolvedValue({
       group: { id: 7, group_id: 70, creator_user_id: 11, review_mode: 'trusted_after_approval', review_status: 'approved', rebate_rate_percent: 90 },
@@ -42,5 +46,46 @@ describe('ContributorGroupsView', () => {
     expect(wrapper.text()).toContain('approved')
     expect(wrapper.text()).not.toContain('sk-secret')
     expect(detail).toHaveBeenCalledWith(7)
+  })
+
+  it('submits an upstream channel with explicit URL and API key fields', async () => {
+    const wrapper = mount(ContributorGroupsView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, BaseDialog: true, Icon: true } } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="contributor-resource-name"]').setValue('shared upstream')
+    await wrapper.get('[data-testid="contributor-channel-url"]').setValue('https://upstream.example/v1')
+    await wrapper.get('[data-testid="contributor-channel-key"]').setValue('sk-secret')
+    await wrapper.get('[data-testid="contributor-channel-form"]').trigger('submit')
+    await flushPromises()
+
+    expect(createResource).toHaveBeenCalledWith(7, {
+      name: 'shared upstream',
+      platform: 'openai',
+      type: 'apikey',
+      credentials: {
+        base_url: 'https://upstream.example/v1',
+        api_key: 'sk-secret',
+      },
+    })
+  })
+
+  it('imports account JSON through the ordinary-user resource endpoint', async () => {
+    const wrapper = mount(ContributorGroupsView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, BaseDialog: true, Icon: true } } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="resource-mode-account"]').trigger('click')
+    await wrapper.get('[data-testid="contributor-account-json"]').setValue(JSON.stringify({ accounts: [
+      { name: 'oauth account', platform: 'openai', type: 'oauth', credentials: { refresh_token: 'rt-test' } },
+      { name: 'api account', platform: 'anthropic', type: 'api_key', credentials: { api_key: 'sk-test' } },
+    ] }))
+    await wrapper.get('[data-testid="contributor-account-form"]').trigger('submit')
+    await flushPromises()
+
+    expect(createResource).toHaveBeenNthCalledWith(1, 7, {
+      name: 'oauth account', platform: 'openai', type: 'oauth', credentials: { refresh_token: 'rt-test' }, extra: undefined,
+    })
+    expect(createResource).toHaveBeenNthCalledWith(2, 7, {
+      name: 'api account', platform: 'anthropic', type: 'apikey', credentials: { api_key: 'sk-test' }, extra: undefined,
+    })
   })
 })

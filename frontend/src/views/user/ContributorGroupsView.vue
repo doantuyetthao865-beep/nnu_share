@@ -68,14 +68,81 @@
             </section>
 
             <section class="card p-4">
-              <div class="mb-3 flex items-center justify-between"><h3 class="font-semibold text-gray-900 dark:text-white">{{ t('contributorGroups.addResource') }}</h3></div>
-              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <input v-model="resourceForm.name" class="input" :placeholder="t('contributorGroups.resourceName')" />
-                <input v-model="resourceForm.platform" class="input" placeholder="openai" />
-                <select v-model="resourceForm.type" class="input"><option value="api_key">api_key</option><option value="oauth">oauth</option><option value="subscription">subscription</option></select>
-                <input v-model="resourceForm.credentialsText" class="input sm:col-span-2" :placeholder="t('contributorGroups.credentialsJson')" />
+              <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h3 class="font-semibold text-gray-900 dark:text-white">{{ t('contributorGroups.addResource') }}</h3>
+                <div class="resource-tabs" role="tablist" :aria-label="t('contributorGroups.resourceMode')">
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="resource-mode-channel"
+                    :aria-selected="resourceMode === 'channel'"
+                    :class="{ active: resourceMode === 'channel' }"
+                    @click="resourceMode = 'channel'"
+                  >
+                    {{ t('contributorGroups.channelMode') }}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="resource-mode-account"
+                    :aria-selected="resourceMode === 'account'"
+                    :class="{ active: resourceMode === 'account' }"
+                    @click="resourceMode = 'account'"
+                  >
+                    {{ t('contributorGroups.accountMode') }}
+                  </button>
+                </div>
               </div>
-              <button class="btn btn-primary mt-3" type="button" @click="createResource">{{ t('contributorGroups.submitResource') }}</button>
+
+              <form v-if="resourceMode === 'channel'" data-testid="contributor-channel-form" class="space-y-3" @submit.prevent="createChannelResource">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label class="block">
+                    <span class="input-label">{{ t('contributorGroups.resourceName') }}</span>
+                    <input v-model.trim="channelForm.name" data-testid="contributor-resource-name" class="input" required />
+                  </label>
+                  <label class="block">
+                    <span class="input-label">{{ t('contributorGroups.platform') }}</span>
+                    <select v-model="channelForm.platform" class="input">
+                      <option value="openai">OpenAI</option>
+                      <option value="anthropic">Anthropic</option>
+                      <option value="gemini">Gemini</option>
+                      <option value="grok">Grok</option>
+                    </select>
+                  </label>
+                  <label class="block sm:col-span-2">
+                    <span class="input-label">{{ t('contributorGroups.baseUrl') }}</span>
+                    <input v-model.trim="channelForm.baseUrl" data-testid="contributor-channel-url" class="input" type="url" required placeholder="https://api.example.com/v1" />
+                  </label>
+                  <label class="block sm:col-span-2">
+                    <span class="input-label">{{ t('contributorGroups.apiKey') }}</span>
+                    <input v-model="channelForm.apiKey" data-testid="contributor-channel-key" class="input" type="password" required autocomplete="off" />
+                  </label>
+                </div>
+                <button data-testid="contributor-submit-channel" class="btn btn-primary" type="submit" :disabled="resourceSaving">
+                  {{ t('contributorGroups.addChannel') }}
+                </button>
+              </form>
+
+              <form v-else data-testid="contributor-account-form" class="space-y-3" @submit.prevent="importAccountResources">
+                <label class="block">
+                  <span class="input-label">{{ t('contributorGroups.accountJson') }}</span>
+                  <textarea
+                    v-model="accountImportText"
+                    data-testid="contributor-account-json"
+                    class="input min-h-40 font-mono text-xs"
+                    required
+                  ></textarea>
+                </label>
+                <input ref="accountFileInput" class="hidden" type="file" accept="application/json,.json" @change="loadAccountFile" />
+                <div class="flex flex-wrap gap-2">
+                  <button class="btn btn-secondary" type="button" :disabled="resourceSaving" @click="accountFileInput?.click()">
+                    {{ t('common.chooseFile') }}
+                  </button>
+                  <button data-testid="contributor-import-accounts" class="btn btn-primary" type="submit" :disabled="resourceSaving">
+                    {{ t('contributorGroups.importAccounts') }}
+                  </button>
+                </div>
+              </form>
             </section>
           </div>
 
@@ -108,7 +175,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore, useAuthStore } from '@/stores'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import contributorGroupsAPI, { type ContributorGroup, type ContributorGroupDetail, type ContributorRevenuePage } from '@/api/contributorGroups'
+import contributorGroupsAPI, { type ContributorGroup, type ContributorGroupDetail, type ContributorResourceInput, type ContributorRevenuePage } from '@/api/contributorGroups'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -122,12 +189,42 @@ const showCreate = ref(false)
 const secret = ref<{ credentials: Record<string, unknown>; extra?: Record<string, unknown> } | null>(null)
 const inviteUserId = ref<number | null>(null)
 const createForm = reactive({ name: '', description: '', platform: 'openai', review_mode: 'trusted_after_approval' as const })
-const resourceForm = reactive({ name: '', platform: 'openai', type: 'api_key', credentialsText: '{"base_url":"","api_key":""}' })
+const resourceMode = ref<'channel' | 'account'>('channel')
+const resourceSaving = ref(false)
+const channelForm = reactive({ name: '', platform: 'openai', baseUrl: '', apiKey: '' })
+const accountImportText = ref('')
+const accountFileInput = ref<HTMLInputElement | null>(null)
 const secretText = computed(() => (secret.value ? JSON.stringify(secret.value, null, 2) : ''))
 
 function formatMoney(value: number) { return `$${Number(value || 0).toFixed(8)}` }
 function formatDate(value: string) { return value ? new Date(value).toLocaleString() : '-' }
-function parseCredentials() { const parsed = JSON.parse(resourceForm.credentialsText) as Record<string, unknown>; return parsed }
+function normalizeImportedResource(value: unknown): ContributorResourceInput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(t('contributorGroups.invalidAccountJson'))
+  const item = value as Record<string, unknown>
+  const name = String(item.name || '').trim()
+  const platform = String(item.platform || '').trim().toLowerCase()
+  let type = String(item.type || '').trim().toLowerCase()
+  if (type === 'api_key' || type === 'api-key' || type === 'upstream') type = 'apikey'
+  const allowedTypes = new Set(['apikey', 'oauth', 'setup-token', 'bedrock', 'service_account'])
+  if (!name || !platform || !allowedTypes.has(type) || !item.credentials || typeof item.credentials !== 'object' || Array.isArray(item.credentials)) {
+    throw new Error(t('contributorGroups.invalidAccountJson'))
+  }
+  const extra = item.extra && typeof item.extra === 'object' && !Array.isArray(item.extra)
+    ? item.extra as Record<string, unknown>
+    : undefined
+  return { name, platform, type, credentials: item.credentials as Record<string, unknown>, extra }
+}
+
+function parseAccountImport(): ContributorResourceInput[] {
+  const parsed = JSON.parse(accountImportText.value) as unknown
+  const records = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { accounts?: unknown[] }).accounts)
+      ? (parsed as { accounts: unknown[] }).accounts
+      : [parsed]
+  if (records.length === 0 || records.length > 100) throw new Error(t('contributorGroups.invalidAccountJson'))
+  return records.map(normalizeImportedResource)
+}
 
 async function loadGroups() {
   loading.value = true
@@ -137,7 +234,58 @@ async function selectGroup(id: number) { selectedId.value = id; try { [detail.va
 async function createGroup() { try { const created = await contributorGroupsAPI.create(createForm); showCreate.value = false; groups.value.unshift(created); await selectGroup(created.id); Object.assign(createForm, { name: '', description: '', platform: 'openai', review_mode: 'trusted_after_approval' }) } catch (error) { appStore.showError(extractApiErrorMessage(error, t('contributorGroups.saveFailed'))) } }
 async function submitGroup() { if (!selectedId.value) return; try { await contributorGroupsAPI.submit(selectedId.value); await loadGroups() } catch (error) { appStore.showError(extractApiErrorMessage(error, t('contributorGroups.saveFailed'))) } }
 async function inviteMember() { if (!selectedId.value || !inviteUserId.value) return; try { await contributorGroupsAPI.invite(selectedId.value, inviteUserId.value); await selectGroup(selectedId.value); inviteUserId.value = null } catch (error) { appStore.showError(extractApiErrorMessage(error, t('contributorGroups.saveFailed'))) } }
-async function createResource() { if (!selectedId.value) return; try { await contributorGroupsAPI.createResource(selectedId.value, { name: resourceForm.name, platform: resourceForm.platform, type: resourceForm.type, credentials: parseCredentials() }); await selectGroup(selectedId.value); resourceForm.name = '' } catch (error) { appStore.showError(extractApiErrorMessage(error, t('contributorGroups.saveFailed'))) } }
+async function createChannelResource() {
+  if (!selectedId.value) return
+  resourceSaving.value = true
+  try {
+    await contributorGroupsAPI.createResource(selectedId.value, {
+      name: channelForm.name,
+      platform: channelForm.platform,
+      type: 'apikey',
+      credentials: { base_url: channelForm.baseUrl, api_key: channelForm.apiKey },
+    })
+    await selectGroup(selectedId.value)
+    Object.assign(channelForm, { name: '', baseUrl: '', apiKey: '' })
+    appStore.showSuccess(t('contributorGroups.channelAdded'))
+  } catch (error) {
+    appStore.showError(extractApiErrorMessage(error, t('contributorGroups.saveFailed')))
+  } finally {
+    resourceSaving.value = false
+  }
+}
+
+async function importAccountResources() {
+  if (!selectedId.value) return
+  resourceSaving.value = true
+  let imported = 0
+  try {
+    const resources = parseAccountImport()
+    for (const resource of resources) {
+      await contributorGroupsAPI.createResource(selectedId.value, resource)
+      imported += 1
+    }
+    await selectGroup(selectedId.value)
+    accountImportText.value = ''
+    appStore.showSuccess(t('contributorGroups.accountsImported', { count: imported }))
+  } catch (error) {
+    if (imported > 0 && selectedId.value) await selectGroup(selectedId.value)
+    appStore.showError(extractApiErrorMessage(error, t('contributorGroups.importFailed')))
+  } finally {
+    resourceSaving.value = false
+  }
+}
+
+async function loadAccountFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    accountImportText.value = await file.text()
+  } catch (error) {
+    appStore.showError(extractApiErrorMessage(error, t('contributorGroups.importFailed')))
+  }
+}
 async function showSecret(id: number) { try { secret.value = await contributorGroupsAPI.showSecret(id) } catch (error) { appStore.showError(extractApiErrorMessage(error, t('contributorGroups.secretFailed'))) } }
 async function disableResource(id: number) { try { await contributorGroupsAPI.disableResource(id, t('contributorGroups.disabledByOwner')); if (selectedId.value) await selectGroup(selectedId.value) } catch (error) { appStore.showError(extractApiErrorMessage(error, t('contributorGroups.saveFailed'))) } }
 onMounted(loadGroups)
@@ -150,4 +298,7 @@ onMounted(loadGroups)
 .status-badge { @apply rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-600 dark:bg-dark-700 dark:text-gray-300; }
 .icon-button { @apply rounded-lg p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700; }
 .btn-sm { @apply px-2 py-1 text-xs; }
+.resource-tabs { @apply inline-grid grid-cols-2 overflow-hidden rounded-md border border-gray-200 bg-gray-50 p-0.5 text-xs dark:border-dark-600 dark:bg-dark-800; }
+.resource-tabs button { @apply min-w-20 rounded px-2 py-1.5 text-gray-500 transition-colors dark:text-dark-300; }
+.resource-tabs button.active { @apply bg-white font-medium text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white; }
 </style>

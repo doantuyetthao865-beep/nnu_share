@@ -24,10 +24,42 @@ func TestSubmitResourceUsesTrustedModeAfterGroupApproval(t *testing.T) {
 		group:  &ContributorGroup{ID: 7, GroupID: 70, ReviewMode: ContributorReviewModeTrustedAfterApproval, ReviewStatus: ContributorGroupStatusApproved},
 	}
 	svc := NewContributorGroupService(repo, nil)
-	resource, err := svc.SubmitResource(context.Background(), 11, 7, SubmitContributorResourceRequest{Name: "api"})
+	resource, err := svc.SubmitResource(context.Background(), 11, 7, SubmitContributorResourceRequest{
+		Name: "api", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+	})
 	require.NoError(t, err)
 	require.Equal(t, ContributorResourceStatusApproved, resource.ReviewStatus)
 	require.Equal(t, int64(70), resource.GroupID)
+}
+
+func TestSubmitResourceNormalizesAPIKeyTypeAlias(t *testing.T) {
+	repo := &contributorGroupServiceStub{
+		member: &ContributorGroupMember{GroupID: 70, UserID: 11, Role: ContributorMemberRoleOwner, Status: ContributorMemberStatusActive},
+		group:  &ContributorGroup{ID: 7, GroupID: 70, ReviewMode: ContributorReviewModeAlwaysReview, ReviewStatus: ContributorGroupStatusDraft},
+	}
+	svc := NewContributorGroupService(repo, nil)
+
+	_, err := svc.SubmitResource(context.Background(), 11, 7, SubmitContributorResourceRequest{
+		Name: "shared channel", Platform: PlatformOpenAI, Type: "api_key",
+		Credentials: map[string]any{"base_url": "https://upstream.example/v1", "api_key": "secret"},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, AccountTypeAPIKey, repo.submittedRequest.Type)
+}
+
+func TestSubmitResourceRejectsUnsupportedAccountType(t *testing.T) {
+	repo := &contributorGroupServiceStub{
+		member: &ContributorGroupMember{GroupID: 70, UserID: 11, Role: ContributorMemberRoleOwner, Status: ContributorMemberStatusActive},
+		group:  &ContributorGroup{ID: 7, GroupID: 70, ReviewMode: ContributorReviewModeAlwaysReview, ReviewStatus: ContributorGroupStatusDraft},
+	}
+	svc := NewContributorGroupService(repo, nil)
+
+	_, err := svc.SubmitResource(context.Background(), 11, 7, SubmitContributorResourceRequest{
+		Name: "invalid", Platform: PlatformOpenAI, Type: "subscription",
+	})
+
+	require.ErrorIs(t, err, ErrContributorInvalidState)
 }
 
 func TestRemovedMemberCannotUpdateOrDisableContributorResource(t *testing.T) {
@@ -53,11 +85,12 @@ func TestOwnerCanSubmitDraftContributorGroupForReview(t *testing.T) {
 }
 
 type contributorGroupServiceStub struct {
-	member          *ContributorGroupMember
-	group           *ContributorGroup
-	resource        *ContributorResource
-	memberGroupID   int64
-	submittedStatus string
+	member           *ContributorGroupMember
+	group            *ContributorGroup
+	resource         *ContributorResource
+	memberGroupID    int64
+	submittedStatus  string
+	submittedRequest SubmitContributorResourceRequest
 }
 
 func (s *contributorGroupServiceStub) CreateGroup(context.Context, *ContributorGroup, string, string, string) error {
@@ -98,7 +131,9 @@ func (s *contributorGroupServiceStub) SetMemberStatus(context.Context, int64, in
 func (s *contributorGroupServiceStub) ListMembers(context.Context, int64) ([]ContributorGroupMember, error) {
 	return nil, nil
 }
-func (s *contributorGroupServiceStub) CreateResource(_ context.Context, groupID, ownerID int64, _ SubmitContributorResourceRequest, status string) (*ContributorResource, error) {
+
+func (s *contributorGroupServiceStub) CreateResource(_ context.Context, groupID, ownerID int64, req SubmitContributorResourceRequest, status string) (*ContributorResource, error) {
+	s.submittedRequest = req
 	s.resource = &ContributorResource{GroupID: groupID, OwnerUserID: ownerID, ReviewStatus: status}
 	return s.resource, nil
 }
